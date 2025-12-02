@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gửi người thương</title>
+    <style>
+        /* --- CSS STYLE --- */
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background-color: #000; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+        canvas { position: absolute; top: 0; left: 0; z-index: 1; }
+        
+        /* Container ảnh bay */
+        #image-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+        .floating-image { position: absolute; width: 80px; height: auto; border-radius: 10px; box-shadow: 0 0 15px rgba(255, 105, 180, 0.8); opacity: 0; animation: floatUp 15s linear infinite; object-fit: cover;}
+        @keyframes floatUp { 0% { transform: translateY(110vh) scale(0.5) rotate(0deg); opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { transform: translateY(-10vh) scale(1) rotate(20deg); opacity: 0; } }
+        
+        /* UI Form Nhập liệu */
+        #ui-layer { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 100; background: rgba(20, 20, 20, 0.95); padding: 30px; border-radius: 20px; width: 400px; box-shadow: 0 0 30px rgba(255, 105, 180, 0.4); border: 1px solid #333; color: white; display: flex; flex-direction: column; gap: 15px; }
+        #ui-layer.hidden { display: none; }
+        h2 { color: #ff69b4; margin: 0; text-align: center; }
+        label { font-size: 12px; color: #aaa; margin-bottom: -10px; }
+        
+        textarea { padding: 10px; background: #333; border: 1px solid #555; color: white; border-radius: 8px; resize: none; height: 80px; font-family: inherit; }
+        input { padding: 10px; background: #333; border: 1px solid #555; color: white; border-radius: 8px; }
+        input:focus, textarea:focus { outline: 2px solid #ff69b4; border-color: transparent; }
+        
+        button { padding: 12px; background: linear-gradient(45deg, #ff69b4, #ff1493); color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; margin-top: 10px; transition: transform 0.2s; }
+        button:hover { transform: scale(1.02); }
+        .secondary-btn { background: #444; }
+
+        /* Nút mở lại cài đặt */
+        #settings-btn { position: absolute; top: 10px; right: 10px; z-index: 101; background: transparent; color: rgba(255,255,255,0.3); border: none; font-size: 24px; cursor: pointer; }
+        #settings-btn:hover { color: white; }
+
+        /* Chữ ký */
+        #signature { position: absolute; bottom: 20px; width: 100%; text-align: center; color: rgba(255, 255, 255, 0.5); font-size: 14px; z-index: 5; font-style: italic; pointer-events: none;}
+    </style>
+</head>
+<body>
+    <canvas id="heartCanvas"></canvas>
+    <div id="image-container"></div>
+    <div id="signature"></div>
+    <audio id="bg-music" loop></audio>
+
+    <button id="settings-btn" onclick="toggleUI()">⚙️</button>
+
+    <div id="ui-layer">
+        <h2>💖 Thiết kế Lời Nhắn 💖</h2>
+        
+        <label>Lời nhắn (Mỗi dòng là một câu, sẽ hiện lần lượt):</label>
+        <textarea id="MessagesInput" placeholder="Chào em/nAnh nhớ em lắm/nLàm người yêu anh nhé?">Chào cậu,
+Tớ có điều muốn nói...
+Làm người yêu tớ nhé?
+Mãi yêu <3</textarea>
+        
+        <label>Tên của bạn (Ký tên):</label>
+        <input type="text" id="SignatureInput" placeholder="Ví dụ: Từ Tuấn Anh" value="">
+
+        <label>Link nhạc MP3 (Tùy chọn):</label>
+        <input type="text" id="MusicInput" placeholder="Dán link mp3 vào đây..." value="https://data.chiasenhac.com/down2/2276/4/2275328-9a997381/128/I%20Do%20-%20911.mp3">
+
+        <label>Link ảnh (Cách nhau dấu phẩy):</label>
+        <input type="text" id="ImagesInput" value="https://cdn-icons-png.flaticon.com/512/2190/2190552.png" placeholder="Link ảnh 1, Link ảnh 2...">
+
+        <button onclick="startEffect()">💘 Bắt đầu chạy</button>
+        <button class="secondary-btn" onclick="generateLink()">🔗 Tạo Link Gửi Tặng</button>
+        <div id="share-info" style="font-size: 11px; color: #0f0; display: none;">Đã copy link!</div>
+    </div>
+
+    <script>
+        /* --- CONFIGURATION & STATE --- */
+        const CONFIG = {
+            particleCount: 1200, 
+            messages: [],
+            signature: "",
+            images: [],
+            musicUrl: ""
+        };
+
+        const canvas = document.getElementById('heartCanvas');
+        const ctx = canvas.getContext('2d');
+        let width, height;
+        let particles = [];
+        let messageInterval;
+        let currentMessageIndex = 0;
+        
+        function onResize() { width = canvas.width = window.innerWidth; height = canvas.height = window.innerHeight; }
+        window.addEventListener('resize', onResize);
+        onResize();
+
+        function getHeartPoint(t) {
+            const x = 16 * Math.pow(Math.sin(t), 3);
+            const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+            return { x, y };
+        }
+
+        class Particle {
+            constructor() { this.reset(); }
+            reset() {
+                this.x = Math.random() * width; this.y = Math.random() * height;
+                let t = Math.random() * Math.PI * 2; 
+                let heartPos = getHeartPoint(t);
+                const scale = Math.min(width, height) / 45; 
+                this.targetX = width / 2 + heartPos.x * scale; 
+                this.targetY = height / 2 + heartPos.y * scale - 30; 
+                this.velocity = Math.random() * 0.04 + 0.01; 
+                this.size = Math.random() * 2; 
+                this.opacity = 0;
+            }
+            update() {
+                this.x += (this.targetX - this.x) * this.velocity; 
+                this.y += (this.targetY - this.y) * this.velocity;
+                if (Math.abs(this.targetX - this.x) < 5) this.opacity = Math.random() * 0.8 + 0.2; 
+                else this.opacity = Math.min(this.opacity + 0.005, 1);
+            }
+            draw() { 
+                ctx.beginPath(); 
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2); 
+                ctx.fillStyle = `rgba(255, 105, 180, ${this.opacity})`; 
+                ctx.fill(); 
+            }
+        }
+
+        function initParticles() { particles = []; for (let i = 0; i < CONFIG.particleCount; i++) particles.push(new Particle()); }
+
+        let typeWriterText = "";
+        let typeWriterIndex = 0;
+        let isDeleting = false;
+        let typeSpeed = 100;
+
+        function updateTextLogic() {
+            const currentFullText = CONFIG.messages[currentMessageIndex];
+            if (isDeleting) {
+                typeWriterText = currentFullText.substring(0, typeWriterText.length - 1);
+                typeSpeed = 50;
+            } else {
+                typeWriterText = currentFullText.substring(0, typeWriterText.length + 1);
+                typeSpeed = 150;
+            }
+            if (!isDeleting && typeWriterText === currentFullText) {
+                isDeleting = true; typeSpeed = 2000; 
+            } else if (isDeleting && typeWriterText === "") {
+                isDeleting = false; currentMessageIndex = (currentMessageIndex + 1) % CONFIG.messages.length; typeSpeed = 500;
+            }
+        }
+
+        function typeWriterLoop() {
+            if(CONFIG.messages.length > 0) updateTextLogic();
+            setTimeout(typeWriterLoop, typeSpeed);
+        }
+
+        function drawText() {
+            ctx.fillStyle = "white"; ctx.font = "bold 30px 'Segoe UI', Arial"; ctx.textAlign = "center";
+            ctx.shadowColor = "#ff69b4"; ctx.shadowBlur = 15;
+            ctx.fillText(typeWriterText + "|", width / 2, height / 2 + 50); 
+            ctx.shadowBlur = 0;
+        }
+
+        function animate() {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.15)"; ctx.fillRect(0, 0, width, height);
+            particles.forEach(p => { p.update(); p.draw(); });
+            drawText();
+            requestAnimationFrame(animate);
+        }
+
+        let imgInterval;
+        function startFloatingImages() {
+            const container = document.getElementById('image-container'); container.innerHTML = '';
+            if (imgInterval) clearInterval(imgInterval);
+            if (CONFIG.images.length === 0) return;
+            imgInterval = setInterval(() => {
+                const imgUrl = CONFIG.images[Math.floor(Math.random() * CONFIG.images.length)];
+                if (!imgUrl) return;
+                const img = document.createElement('img'); img.src = imgUrl.trim(); img.className = 'floating-image';
+                img.style.left = Math.random() * 90 + '%'; img.style.animationDuration = (Math.random() * 10 + 10) + 's'; 
+                container.appendChild(img);
+                setTimeout(() => img.remove(), 20000);
+            }, 1500); 
+        }
+
+        function toggleUI() { document.getElementById('ui-layer').classList.toggle('hidden'); }
+
+        function startEffect(fromUrl = false) {
+            if(!fromUrl) {
+                const rawMsg = document.getElementById('MessagesInput').value;
+                CONFIG.messages = rawMsg.split('\n').filter(t => t.trim() !== "");
+                CONFIG.signature = document.getElementById('SignatureInput').value;
+                CONFIG.musicUrl = document.getElementById('MusicInput').value;
+                const rawImgs = document.getElementById('ImagesInput').value;
+                CONFIG.images = rawImgs.split(',').filter(t => t.trim() !== "");
+            }
+            document.getElementById('ui-layer').classList.add('hidden');
+            document.getElementById('signature').innerText = CONFIG.signature ? "💌 Gửi từ: " + CONFIG.signature : "";
+            
+            const audio = document.getElementById('bg-music');
+            if (CONFIG.musicUrl && CONFIG.musicUrl !== audio.src) {
+                audio.src = CONFIG.musicUrl;
+                audio.play().catch(e => console.log("Cần tương tác"));
+            } else if (audio.src) { audio.play(); }
+
+            currentMessageIndex = 0; typeWriterText = ""; isDeleting = false;
+            initParticles(); startFloatingImages();
+        }
+
+        function generateLink() {
+            const msg = encodeURIComponent(document.getElementById('MessagesInput').value);
+            const sig = encodeURIComponent(document.getElementById('SignatureInput').value);
+            const mus = encodeURIComponent(document.getElementById('MusicInput').value);
+            const imgs = encodeURIComponent(document.getElementById('ImagesInput').value);
+            const url = `${window.location.origin}${window.location.pathname}?msg=${msg}&sig=${sig}&mus=${mus}&imgs=${imgs}`;
+            navigator.clipboard.writeText(url).then(() => {
+                const info = document.getElementById('share-info');
+                info.style.display = 'block';
+                setTimeout(() => info.style.display = 'none', 3000);
+            });
+        }
+
+        window.onload = () => {
+            const params = new URLSearchParams(window.location.search);
+            if (params.has('msg')) {
+                CONFIG.messages = decodeURIComponent(params.get('msg')).split('\n');
+                if(params.has('sig')) CONFIG.signature = decodeURIComponent(params.get('sig'));
+                if(params.has('mus')) CONFIG.musicUrl = decodeURIComponent(params.get('mus'));
+                if(params.has('imgs')) CONFIG.images = decodeURIComponent(params.get('imgs')).split(',');
+                
+                document.getElementById('MessagesInput').value = CONFIG.messages.join('\n');
+                document.getElementById('SignatureInput').value = CONFIG.signature;
+                document.getElementById('MusicInput').value = CONFIG.musicUrl;
+                document.getElementById('ImagesInput').value = CONFIG.images.join(',');
+                startEffect(true);
+            } else { initParticles(); }
+            animate(); typeWriterLoop();
+        };
+    </script>
+</body>
+</html>
